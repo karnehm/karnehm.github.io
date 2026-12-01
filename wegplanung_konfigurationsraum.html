@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wegplanung im Konfigurationsraum – Zweigelenkarm</title>
+<style>
+:root{
+  --text-primary:#1a1a19; --text-secondary:#5f5e5a; --text-success:#1d6b3a; --text-danger:#a32d2d;
+  --border:#d3d1c7; --border-strong:#b4b2a9; --bg-neutral:#f1efe8; --surface-2:#ffffff; --page:#faf9f5; --radius:8px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    color-scheme:dark;
+    --text-primary:#ededea; --text-secondary:#a9a79f; --text-success:#7fd19b; --text-danger:#f09595;
+    --border:#3a3a37; --border-strong:#55544f; --bg-neutral:#262624; --surface-2:#1f1f1e; --page:#161615;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text-primary);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;font-weight:600;margin:0 0 4px}
+p.lead{margin:0 0 16px;color:var(--text-secondary);font-size:15px}
+canvas{background:var(--surface-2)}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border-strong);border-radius:var(--radius);padding:7px 14px;cursor:pointer}
+button:hover{background:var(--bg-neutral)}
+input[type=range]{accent-color:var(--text-primary)}
+input[type=checkbox]{accent-color:var(--text-primary)}
+:focus-visible{outline:2px solid #378ADD;outline-offset:2px}
+</style>
+</head>
+<body>
+<main>
+<h1>Wegplanung im Konfigurationsraum</h1>
+<p class="lead">Zweigelenkiger Roboterarm zwischen Hindernissen, wahlweise mit Rastersuche, BB-Verfahren oder ZZ-Verfahren geplant. Start S und Ziel Z im Konfigurationsraum ziehen, Hindernisse im Arbeitsraum verschieben.</p>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+<div><div style="font-size:14px;font-weight:600;margin-bottom:6px">Arbeitsraum</div>
+<canvas id="ws" style="width:100%;aspect-ratio:1;display:block;touch-action:none;border:1px solid var(--border);border-radius:12px" aria-label="Arbeitsraum mit Arm, Hindernissen und Bahn der Armspitze"></canvas></div>
+<div><div style="font-size:14px;font-weight:600;margin-bottom:6px">Konfigurationsraum</div>
+<canvas id="cs" style="width:100%;aspect-ratio:1;display:block;touch-action:none;cursor:grab;border:1px solid var(--border);border-radius:12px" aria-label="Konfigurationsraum mit verschiebbarem Start S und Ziel Z"></canvas></div>
+</div>
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:14px 0 0">
+<label for="meth" style="font-size:14px;color:var(--text-secondary)">Verfahren</label>
+<select id="meth" style="font:inherit;color:inherit;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--radius);padding:6px 8px">
+<option value="grid">Rastersuche (Dijkstra)</option>
+<option value="bb">BB-Verfahren (Baginski)</option>
+<option value="zz">ZZ-Verfahren (Glavina)</option>
+</select>
+</div>
+<div id="bbrow" style="display:none;margin-top:10px">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+<label for="bk" style="font-size:14px;color:var(--text-secondary)">BB-Schritt</label>
+<input type="range" id="bk" min="0" max="0" step="1" value="0" style="flex:1;min-width:140px">
+<span id="bko" style="font-size:14px;font-weight:600;min-width:210px;text-align:right"></span>
+</div>
+<div style="font-size:13px;color:var(--text-secondary);margin-top:4px">Kräftige Farbe: Hindernis für den verkleinerten Roboter. Blasse Farbe: erst für den Roboter in voller Größe. Roter Ring: schlechteste Stelle der Bahn.</div>
+</div>
+<div id="zzrow" style="display:none;margin-top:10px">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+<button id="reroll">Neue Zufallspunkte</button>
+<span id="zzo" style="font-size:14px;font-weight:600"></span>
+</div>
+<div style="font-size:13px;color:var(--text-secondary);margin-top:4px">Graue Punkte: zufällige Zwischenziele. Graue Linien: gelungene Verbindungen der zielgerichteten Suche. Orange: geglätteter Weg.</div>
+</div>
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:14px 0 8px">
+<button id="play" style="min-width:110px"><span id="pl">Abfahren</span></button>
+<label for="pr" style="font-size:14px;color:var(--text-secondary)">Fortschritt</label>
+<input type="range" id="pr" min="0" max="100" step="1" value="0" style="flex:1;min-width:140px">
+</div>
+<label style="display:flex;align-items:center;gap:8px;font-size:14px;color:var(--text-secondary);margin-bottom:14px"><input type="checkbox" id="wrap" checked>Volle Drehung der Gelenke erlaubt (Ränder bei ±180° verbunden)</label>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+<div style="background:var(--bg-neutral);border-radius:var(--radius);padding:0.75rem 1rem"><div style="font-size:13px;color:var(--text-secondary)">Ergebnis</div><div id="st" style="font-size:20px;font-weight:600;line-height:1.3">–</div></div>
+<div style="background:var(--bg-neutral);border-radius:var(--radius);padding:0.75rem 1rem"><div style="font-size:13px;color:var(--text-secondary)">Weglänge im Konfigurationsraum</div><div id="ln" style="font-size:20px;font-weight:600;line-height:1.3">–</div></div>
+<div style="background:var(--bg-neutral);border-radius:var(--radius);padding:0.75rem 1rem"><div style="font-size:13px;color:var(--text-secondary)">Untersuchte Stellungen</div><div id="ex" style="font-size:20px;font-weight:600;line-height:1.3">–</div></div>
+</div>
+</main>
+<script>
+(function(){
+const $=i=>document.getElementById(i),ws=$('ws'),cs=$('cs'),a=ws.getContext('2d'),b=cs.getContext('2d');
+// Geometrie: Zeichenfläche V, Basis (BX,BY), Gliedlängen L1/L2, Raster N x N über [-180°,180°]²
+const V=330,BX=165,BY=172,L1=80,L2=60,N=90,D=360/N,X0=40,Y0=12,S=276,RAD=Math.PI/180;
+const O=[{x:95,y:62,r:24,c:'#D85A30'},{x:-78,y:84,r:22,c:'#7F77DD'},{x:-18,y:-98,r:26,c:'#1D9E75'}];
+const DI=[1,-1,0,0,1,1,-1,-1],DJ=[0,0,1,-1,1,-1,1,-1];
+let grid=new Uint8Array(N*N),seen=new Uint8Array(N*N),sg=new Float32Array(N*N),bb=null,bbk=0,ok=false,zz=null,zseed=1,sc=[36,56],gc=[78,30],path=null,samples=null,len=0,nex=0,msg='',prog=0,drag=null,cdrag=null,raf=0;
+const q1=i=>-180+(i+.5)*D,q2=j=>180-(j+.5)*D;
+
+// Abstand Punkt–Strecke
+function dist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?((px-ax)*dx+(py-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-ax-t*dx,py-ay-t*dy)}
+// Vorwärtskinematik: Ellbogen und Spitze
+function pts(u,v){const ex=L1*Math.cos(u*RAD),ey=L1*Math.sin(u*RAD);return [ex,ey,ex+L2*Math.cos((u+v)*RAD),ey+L2*Math.sin((u+v)*RAD)]}
+// Kollisionstest: liefert Hindernisnummer (1..n) oder 0
+function coll(u,v){const p=pts(u,v);for(let i=0;i<O.length;i++){const o=O[i];if(dist(o.x,o.y,0,0,p[0],p[1])<o.r||dist(o.x,o.y,p[0],p[1],p[2],p[3])<o.r)return i+1}return 0}
+// Kleinstes t in [0,1], bei dem die Strecke a + t*d ein Hindernis trifft (2, wenn nie)
+function hitT(ax,ay,dx,dy){let best=2;for(const o of O){const fx=ax-o.x,fy=ay-o.y,c=fx*fx+fy*fy-o.r*o.r;if(c<=0)return 0;const A=dx*dx+dy*dy,B=fx*dx+fy*dy,disc=B*B-A*c;if(A===0||disc<0)continue;const t=(-B-Math.sqrt(disc))/A;if(t>=0&&t<=1&&t<best)best=t}return best}
+// Schrumpfmaß nach Baginski: Anteil der Gliederkette (von der Basis aus), der kollisionsfrei bleibt.
+// 0..0,5: Glied 1 wächst, 0,5..1: Glied 2 wächst, 1 = ganzer Roboter frei
+function shrink(u,v){const p=pts(u,v);let t=hitT(0,0,p[0],p[1]);if(t<=1)return t/2;t=hitT(p[0],p[1],p[2]-p[0],p[3]-p[1]);return t<=1?.5+t/2:1}
+// Konfigurationsraum abtasten
+function compute(){for(let j=0;j<N;j++)for(let i=0;i<N;i++){grid[j*N+i]=coll(q1(i),q2(j));sg[j*N+i]=shrink(q1(i),q2(j))}}
+// Gerade Verbindung im Konfigurationsraum kollisionsfrei?
+function clear(p,q){const n=Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])/1.5);for(let k=1;k<n;k++){const t=k/n;if(coll(p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t))return false}return true}
+
+// Dijkstra auf dem Raster (8 Nachbarn), danach Glättung durch Abkürzen
+function setPath(R){path=R;samples=[];len=0;for(let k=0;k<R.length-1;k++){const l=Math.hypot(R[k+1][0]-R[k][0],R[k+1][1]-R[k][1]);len+=l;const n=Math.max(1,Math.ceil(l/1.5));for(let t=0;t<n;t++)samples.push([R[k][0]+(R[k+1][0]-R[k][0])*t/n,R[k][1]+(R[k+1][1]-R[k][1])*t/n])}
+samples.push(R[R.length-1])}
+
+// BB-Verfahren: Bewertung einer Bahn = kleinstes Schrumpfmaß R entlang der Bahn (m = Mittelwert, hilft über Plateaus)
+function rate(P){let R=2,w=null,k=0,sum=0,cnt=0;for(let i=0;i<P.length-1;i++){const l=Math.hypot(P[i+1][0]-P[i][0],P[i+1][1]-P[i][1]),n=Math.max(1,Math.ceil(l/1.5));for(let t=0;t<=n;t++){const q=[P[i][0]+(P[i+1][0]-P[i][0])*t/n,P[i][1]+(P[i+1][1]-P[i][1])*t/n],v=shrink(q[0],q[1]);nex++;sum+=v;cnt++;if(v<R){R=v;w=q;k=i}}}return {R,w,k,m:sum/cnt}}
+// Start mit gerader Bahn; dann wiederholt an der schlechtesten Stelle verbiegen,
+// sodass der Roboter ein Stück weiter aufgeblasen werden kann. Lokal und heuristisch: kann scheitern.
+function planBB(){
+const wrap=$('wrap').checked,a0=[q1(sc[0]),q2(sc[1])],g0=[q1(gc[0]),q2(gc[1])];
+if(wrap)for(let k=0;k<2;k++){if(g0[k]-a0[k]>180)g0[k]-=360;else if(g0[k]-a0[k]<-180)g0[k]+=360}
+const W=1;let P=[a0,g0],r=rate(P);r.sc=r.R+W*r.m;bb=[{P,R:r.R,w:r.w}];
+for(let it=0;it<80&&r.R<1&&P.length<16;it++){
+// Kandidaten: neuen Stützpunkt an der schlechtesten Stelle einfügen oder einen benachbarten Stützpunkt verschieben
+const mods=[[r.w,c=>{const Q=P.slice();Q.splice(r.k+1,0,c);return Q}]];
+for(const j of [r.k,r.k+1])if(j>0&&j<P.length-1)mods.push([P[j],c=>{const Q=P.slice();Q[j]=c;return Q}]);
+let best=null;
+for(const st of [6,12,24,48,90,135]){
+for(const [base,mk] of mods)for(let d=0;d<16;d++){const c=[base[0]+st*Math.cos(d*Math.PI/8),base[1]+st*Math.sin(d*Math.PI/8)];
+if(!wrap&&(Math.abs(c[0])>180||Math.abs(c[1])>180))continue;
+const Q=mk(c),rq=rate(Q);rq.sc=rq.R+W*rq.m;if(rq.R>=r.R-1e-9&&rq.sc>r.sc+.002&&(!best||rq.sc>best.r.sc))best={P:Q,r:rq}}
+if(best)break}
+if(!best)break;P=best.P;r=best.r;bb.push({P,R:r.R,w:r.w})}
+ok=r.R>=1;bbk=bb.length-1;$('bk').max=bbk;$('bk').value=bbk;showBB();
+}
+function showBB(){const f=bb[bbk],last=bbk===bb.length-1;setPath(f.P);
+msg=last?(ok?'Weg gefunden':'Kein Weg gefunden (lokales Minimum)'):'Zwischenstand';
+$('bko').textContent='Schritt '+bbk+' von '+(bb.length-1)+', Robotergröße '+Math.round(Math.min(1,f.R)*100)+' %'}
+
+// ZZ-Verfahren (Glavina): zielgerichtete lokale Suche + zufällige Zwischenziele
+function rng(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const ZA=[0,45,-45,75,-75].map(x=>x*RAD);
+// Zielgerichtete Suche von a nach b: geradeaus in 2°-Schritten; bei Kollision seitlich am Hindernis
+// entlanggleiten, solange es dabei noch auf das Ziel zugeht. Liefert Polygonzug oder null (Sackgasse).
+function goTo(a,b,wrap){
+const t=b.slice();if(wrap)for(let k=0;k<2;k++){if(t[k]-a[k]>180)t[k]-=360;else if(t[k]-a[k]<-180)t[k]+=360}
+const pl=[a];let p=a;
+for(let it=0;it<1500;it++){
+const dx=t[0]-p[0],dy=t[1]-p[1];
+if(Math.hypot(dx,dy)<=4){if(!clear(p,t))return null;pl.push(t);return pl}
+const ang=Math.atan2(dy,dx);let moved=false;
+for(const o of ZA){const q=[p[0]+2*Math.cos(ang+o),p[1]+2*Math.sin(ang+o)];
+if(!wrap&&(Math.abs(q[0])>180||Math.abs(q[1])>180))continue;
+nex++;if(coll(q[0],q[1])||!clear(p,q))continue;p=q;pl.push(q);moved=true;break}
+if(!moved)return null}
+return null}
+// Glätten: Stützpunkte überspringen, wo die direkte Verbindung frei ist
+function smooth(P){const R=[P[0]];let i=0;while(i<P.length-1){let j=P.length-1;while(j>i+1&&!clear(P[i],P[j]))j--;R.push(P[j]);i=j}return R}
+function planZZ(){
+const wrap=$('wrap').checked,rnd=rng(zseed),nodes=[[q1(sc[0]),q2(sc[1])],[q1(gc[0]),q2(gc[1])]],edges=[];
+const link=(i,j)=>{let pl=goTo(nodes[i],nodes[j],wrap);if(pl){edges.push({a:i,b:j,pl});return}pl=goTo(nodes[j],nodes[i],wrap);if(pl)edges.push({a:j,b:i,pl})};
+// Kürzeste Verbindung Start (0) – Ziel (1) im Graphen der gelungenen Verbindungen
+const route=()=>{const n=nodes.length,d=new Array(n).fill(1e9),via=new Array(n).fill(null),done=new Array(n).fill(false);d[0]=0;
+for(let r=0;r<n;r++){let u=-1;for(let i=0;i<n;i++)if(!done[i]&&d[i]<1e9&&(u<0||d[i]<d[u]))u=i;if(u<0)break;done[u]=true;
+for(const e of edges){const v=e.a===u?e.b:e.b===u?e.a:-1;if(v<0||d[u]+e.pl.length>=d[v])continue;d[v]=d[u]+e.pl.length;via[v]={e,from:u}}}
+if(d[1]>=1e9)return null;const out=[];for(let v=1,g=0;v!==0&&g<n;g++){out.unshift(via[v]);v=via[v].from}return out};
+link(0,1);let rt=route();
+for(let n=0;n<40&&!rt;n++){let z,tr=0;do{z=[rnd()*360-180,rnd()*360-180];nex++}while(coll(z[0],z[1])&&++tr<200);if(tr>=200)break;
+nodes.push(z);const j=nodes.length-1;for(let i=0;i<j;i++)link(i,j);rt=route()}
+zz={nodes,edges};const nz=nodes.length-2;
+if(!rt){msg='Kein Weg gefunden';$('zzo').textContent=nz+' Zwischenziele erzeugt, Start und Ziel nicht verbunden';return}
+const P=[nodes[0]];for(const st of rt){const pl=st.e.a===st.from?st.e.pl:st.e.pl.slice().reverse(),l=P[P.length-1],ox=Math.round((l[0]-pl[0][0])/360)*360,oy=Math.round((l[1]-pl[0][1])/360)*360;
+for(let k=1;k<pl.length;k++)P.push([pl[k][0]+ox,pl[k][1]+oy])}
+setPath(smooth(P));ok=true;msg='Weg gefunden';
+$('zzo').textContent=nz?nz+(nz===1?' Zwischenziel':' Zwischenziele')+' erzeugt, '+(rt.length-1)+' davon auf dem Weg':'Direkt verbunden, kein Zwischenziel nötig';
+}
+
+function plan(){
+path=samples=null;bb=null;zz=null;ok=false;len=0;nex=0;seen.fill(0);const wrap=$('wrap').checked,s=sc[1]*N+sc[0],g=gc[1]*N+gc[0];
+$('bbrow').style.display=$('meth').value==='bb'?'block':'none';$('zzrow').style.display=$('meth').value==='zz'?'block':'none';$('zzo').textContent='';
+if(grid[s]){msg='Start liegt in einem Hindernis';return}if(grid[g]){msg='Ziel liegt in einem Hindernis';return}
+if($('meth').value==='bb'){planBB();return}
+if($('meth').value==='zz'){planZZ();return}
+const d=new Float64Array(N*N).fill(1e9),pd=new Int8Array(N*N).fill(-1),h=[[0,s]];d[s]=0;
+const cell=(i,j)=>{if(wrap){i=(i+N)%N;j=(j+N)%N}else if(i<0||j<0||i>=N||j>=N)return -1;return j*N+i};
+while(h.length){let m=0;for(let k=1;k<h.length;k++)if(h[k][0]<h[m][0])m=k;const [dc,c]=h[m];h[m]=h[h.length-1];h.pop();
+if(dc>d[c])continue;seen[c]=1;nex++;if(c===g)break;const ci=c%N,cj=(c/N)|0;
+for(let k=0;k<8;k++){const n=cell(ci+DI[k],cj+DJ[k]);if(n<0||grid[n])continue;
+if(k>3){const n1=cell(ci+DI[k],cj),n2=cell(ci,cj+DJ[k]);if(n1<0||n2<0||grid[n1]||grid[n2])continue}
+if(!clear([q1(ci),q2(cj)],[q1(ci)+DI[k]*D,q2(cj)-DJ[k]*D]))continue;
+const nd=dc+(k>3?1.4142:1);if(nd<d[n]-1e-6){d[n]=nd;pd[n]=k;h.push([nd,n])}}}
+if(d[g]>=1e9){msg='Kein Weg vorhanden';return}
+const dirs=[];let c=g;while(c!==s){const k=pd[c];dirs.unshift(k);const i=((c%N)-DI[k]+N)%N,j=(((c/N)|0)-DJ[k]+N)%N;c=j*N+i}
+let P=[[q1(sc[0]),q2(sc[1])]];for(const k of dirs){const l=P[P.length-1];P.push([l[0]+DI[k]*D,l[1]-DJ[k]*D])}
+const R=[P[0]];let i=0;while(i<P.length-1){let j=P.length-1;while(j>i+1&&!clear(P[i],P[j]))j--;R.push(P[j]);i=j}
+setPath(R);ok=true;msg='Weg gefunden';
+}
+
+// Zeichnen
+const wr=v=>((v+180)%360+360)%360-180,cx=u=>X0+(wr(u)+180)/360*S,cy=v=>Y0+(180-wr(v))/360*S;
+function prep(cv,c){const r=cv.getBoundingClientRect(),d=window.devicePixelRatio||1,w=Math.round(r.width*d);if(cv.width!==w){cv.width=w;cv.height=w}const k=cv.width/V;c.setTransform(k,0,0,k,0,0);c.clearRect(0,0,V,V)}
+let ff='sans-serif';
+function arm(u,v,col,w,dash,lab,sz){const p=pts(u,v);if(sz<1){const f1=Math.min(1,2*sz),f2=Math.max(0,2*sz-1);p[2]=p[0]+(p[2]-p[0])*f2;p[3]=p[1]+(p[3]-p[1])*f2;if(f1<1){p[0]*=f1;p[1]*=f1;p[2]=p[0];p[3]=p[1]}}a.setLineDash(dash);a.lineCap='round';a.strokeStyle=col;a.lineWidth=w;a.beginPath();a.moveTo(BX,BY);a.lineTo(BX+p[0],BY-p[1]);a.lineTo(BX+p[2],BY-p[3]);a.stroke();a.setLineDash([]);
+if(lab){a.fillStyle=col;a.font='600 13px '+ff;a.textAlign='center';a.textBaseline='middle';const k=1+14/(Math.hypot(p[2],p[3])||1);a.fillText(lab,BX+p[2]*k,BY-p[3]*k)}}
+function cur(){if(!samples)return [q1(sc[0]),q2(sc[1])];return samples[Math.round(prog*(samples.length-1))]}
+function draw(){
+const st=getComputedStyle(document.body),tp=st.getPropertyValue('--text-primary').trim()||st.color,ts=st.getPropertyValue('--text-secondary').trim()||st.color,bd='#888780';ff=st.fontFamily;
+const q=cur(),fr=bb?bb[bbk]:null,sz=fr?Math.min(1,fr.R):1;
+prep(ws,a);
+a.setLineDash([4,4]);a.strokeStyle=bd;a.lineWidth=1;a.beginPath();a.arc(BX,BY,L1+L2,0,7);a.stroke();a.setLineDash([]);
+O.forEach(o=>{a.globalAlpha=.3;a.fillStyle=o.c;a.beginPath();a.arc(BX+o.x,BY-o.y,o.r,0,7);a.fill();a.globalAlpha=1;a.strokeStyle=o.c;a.lineWidth=1.5;a.stroke()});
+if(samples){a.strokeStyle='#EF9F27';a.lineWidth=2.5;a.beginPath();samples.forEach((s,i)=>{const p=pts(s[0],s[1]);i?a.lineTo(BX+p[2],BY-p[3]):a.moveTo(BX+p[2],BY-p[3])});a.stroke()}
+arm(q1(sc[0]),q2(sc[1]),bd,2,[5,4],'S');arm(q1(gc[0]),q2(gc[1]),bd,2,[5,4],'Z');
+if(sz<1)arm(q[0],q[1],tp,1.5,[3,4]);arm(q[0],q[1],tp,6,[],null,sz);const p=pts(q[0],q[1]);a.fillStyle=tp;a.beginPath();a.arc(BX,BY,7,0,7);a.fill();if(sz>=.5){a.beginPath();a.arc(BX+p[0],BY-p[1],5,0,7);a.fill()}
+a.beginPath();a.arc(BX+p[2],BY-p[3],4.5,0,7);a.fillStyle='#EF9F27';a.fill();
+a.fillStyle=ts;a.font='12px '+ff;a.textAlign='left';a.textBaseline='alphabetic';a.fillText('Hindernisse lassen sich verschieben',10,V-10);
+prep(cs,b);
+const cw=S/N;for(let j=0;j<N;j++)for(let i=0;i<N;i++){const v=grid[j*N+i];if(v){b.globalAlpha=fr&&sg[j*N+i]>=sz?.28:1;b.fillStyle=O[v-1].c;b.fillRect(X0+i*cw,Y0+j*cw,cw+.6,cw+.6);b.globalAlpha=1}else if(seen[j*N+i]){b.fillStyle='rgba(136,135,128,0.22)';b.fillRect(X0+i*cw,Y0+j*cw,cw+.6,cw+.6)}}
+b.strokeStyle=bd;b.lineWidth=1;b.strokeRect(X0,Y0,S,S);
+b.fillStyle=ts;b.font='12px '+ff;b.textAlign='center';b.textBaseline='top';
+[-180,-90,0,90,180].forEach(v=>{b.fillText(v+'°',X0+(v+180)/360*S,Y0+S+5)});
+b.textAlign='right';b.textBaseline='middle';[-180,-90,0,90,180].forEach(v=>{b.fillText(v+'°',X0-5,Y0+(180-v)/360*S)});
+b.textAlign='center';b.textBaseline='alphabetic';b.fillText('θ1',X0+S/2,V-3);
+b.save();b.translate(9,Y0+S/2);b.rotate(-Math.PI/2);b.textBaseline='middle';b.fillText('θ2',0,0);b.restore();
+if(zz){b.strokeStyle=bd;b.lineWidth=1.2;b.beginPath();for(const e of zz.edges){let lx,ly;e.pl.forEach((s,i)=>{const x=cx(s[0]),y=cy(s[1]);if(!i||Math.abs(x-lx)>S/2||Math.abs(y-ly)>S/2)b.moveTo(x,y);else b.lineTo(x,y);lx=x;ly=y})}b.stroke();
+b.fillStyle=bd;for(let i=2;i<zz.nodes.length;i++){b.beginPath();b.arc(cx(zz.nodes[i][0]),cy(zz.nodes[i][1]),4,0,7);b.fill()}}
+if(samples){b.strokeStyle='#EF9F27';b.lineWidth=3;b.lineJoin='round';b.beginPath();let lx,ly;samples.forEach((s,i)=>{const x=cx(s[0]),y=cy(s[1]);if(!i||Math.abs(x-lx)>S/2||Math.abs(y-ly)>S/2)b.moveTo(x,y);else b.lineTo(x,y);lx=x;ly=y});b.stroke()}
+[[sc,'S'],[gc,'Z']].forEach(m=>{const x=cx(q1(m[0][0])),y=cy(q2(m[0][1]));b.beginPath();b.arc(x,y,10,0,7);b.fillStyle=tp;b.fill();b.fillStyle=st.getPropertyValue('--surface-2').trim()||'#fff';b.font='600 12px '+ff;b.textAlign='center';b.textBaseline='middle';b.fillText(m[1],x,y+.5)});
+if(fr&&fr.R<1){b.beginPath();b.arc(cx(fr.w[0]),cy(fr.w[1]),8,0,7);b.strokeStyle='#E24B4A';b.lineWidth=2.5;b.stroke()}
+if(samples){b.beginPath();b.arc(cx(q[0]),cy(q[1]),5,0,7);b.fillStyle='#EF9F27';b.fill();b.strokeStyle=tp;b.lineWidth=1.5;b.stroke()}
+const s=$('st');s.textContent=msg;s.style.color=ok&&(!bb||bbk===bb.length-1)?'var(--text-success)':bb&&bbk<bb.length-1?'var(--text-primary)':'var(--text-danger)';
+$('ln').textContent=path?Math.round(len)+'°':'–';$('ex').textContent=nex?nex.toLocaleString('de-DE'):'–';
+}
+
+// Bedienung
+function stop(){if(raf){cancelAnimationFrame(raf);raf=0}$('pl').textContent='Abfahren'}
+function replan(){stop();prog=0;$('pr').value=0;plan();draw()}
+function pos(cv,e){const r=cv.getBoundingClientRect();return [(e.clientX-r.left)/r.width*V,(e.clientY-r.top)/r.height*V]}
+function setMark(e){const p=pos(cs,e);cdrag[0]=Math.max(0,Math.min(N-1,Math.floor((p[0]-X0)/S*N)));cdrag[1]=Math.max(0,Math.min(N-1,Math.floor((p[1]-Y0)/S*N)));replan()}
+cs.addEventListener('pointerdown',e=>{const p=pos(cs,e),ds=Math.hypot(p[0]-cx(q1(sc[0])),p[1]-cy(q2(sc[1]))),dz=Math.hypot(p[0]-cx(q1(gc[0])),p[1]-cy(q2(gc[1])));cdrag=ds<=dz?sc:gc;cs.setPointerCapture(e.pointerId);cs.style.cursor='grabbing';setMark(e)});
+cs.addEventListener('pointermove',e=>{if(cdrag)setMark(e)});
+const cend=()=>{cdrag=null;cs.style.cursor='grab'};cs.addEventListener('pointerup',cend);cs.addEventListener('pointercancel',cend);
+function over(p){for(let i=O.length-1;i>=0;i--)if(Math.hypot(p[0]-BX-O[i].x,BY-p[1]-O[i].y)<O[i].r+4)return i;return -1}
+ws.addEventListener('pointerdown',e=>{const p=pos(ws,e),i=over(p);if(i<0)return;drag={i,dx:p[0]-BX-O[i].x,dy:BY-p[1]-O[i].y};ws.setPointerCapture(e.pointerId)});
+ws.addEventListener('pointermove',e=>{const p=pos(ws,e);if(!drag){ws.style.cursor=over(p)>=0?'grab':'default';return}
+const o=O[drag.i];let x=p[0]-BX-drag.dx,y=BY-p[1]-drag.dy;const d=Math.hypot(x,y),m=o.r+10;if(d<m){if(d===0){x=m;y=0}else{x*=m/d;y*=m/d}}
+o.x=Math.max(-BX+o.r,Math.min(V-BX-o.r,x));o.y=Math.max(BY-V+o.r,Math.min(BY-o.r,y));compute();replan()});
+ws.addEventListener('pointerup',()=>{drag=null});ws.addEventListener('pointercancel',()=>{drag=null});
+$('wrap').addEventListener('change',replan);
+$('meth').addEventListener('change',replan);
+$('reroll').addEventListener('click',()=>{zseed++;replan()});
+$('bk').addEventListener('input',e=>{if(!bb)return;stop();prog=0;$('pr').value=0;bbk=Math.max(0,Math.min(bb.length-1,+e.target.value));showBB();draw()});
+$('pr').addEventListener('input',e=>{stop();prog=+e.target.value/100;draw()});
+$('play').addEventListener('click',()=>{if(raf){stop();return}if(!samples)return;if(prog>=1)prog=0;$('pl').textContent='Anhalten';let last=performance.now();const dur=Math.max(1500,len*12);
+const step=t=>{prog=Math.min(1,prog+(t-last)/dur);last=t;$('pr').value=Math.round(prog*100);draw();if(prog<1)raf=requestAnimationFrame(step);else stop()};raf=requestAnimationFrame(step)});
+window.addEventListener('resize',draw);
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+compute();plan();draw();
+})();
+</script>
+</body>
+</html>

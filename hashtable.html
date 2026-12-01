@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hash-Tabelle – lineares Sondieren</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #6b7280; --border: #d9dde3;
+  --empty: #ffffff; --occ: #e8eefc; --tomb: #e4e4e7;
+  --home: #2563eb; --collision: #dc2626; --tombc: #b45309; --ok: #15803d; --miss: #7c3aed; --rehash: #0e7490;
+  --btn: #2563eb; --btn-text: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1218; --panel: #171c25; --text: #e6e9ef; --muted: #9aa3b2; --border: #2b3240;
+    --empty: #1e2430; --occ: #233052; --tomb: #3a3a42; --home: #60a5fa; --collision: #f87171; --tombc: #fbbf24;
+    --ok: #4ade80; --miss: #c084fc; --rehash: #22d3ee; --btn: #3b82f6; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+.wrap { max-width: 1150px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.5rem; margin: 0 0 4px; }
+h2 { font-size: 1.05rem; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 14px; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row + .row { margin-top: 8px; }
+label { font-size: .9rem; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+input[type=number] { width: 7.5em; padding: 6px 8px; font-size: 1rem; border: 1px solid var(--border); border-radius: 6px; background: var(--empty); color: var(--text); }
+#key { width: 9em; font-size: 1.15rem; }
+button { padding: 7px 12px; font-size: .95rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); cursor: pointer; }
+button.primary { background: var(--btn); border-color: var(--btn); color: var(--btn-text); }
+button:disabled { opacity: .45; cursor: default; }
+.sep { color: var(--border); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 10px 8px; margin: 12px 0 8px; }
+.cell { position: relative; border: 2px solid var(--border); border-radius: 8px; background: var(--empty); min-height: 62px;
+  display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; transition: transform .15s, box-shadow .15s; }
+.cell .idx { position: absolute; top: 3px; left: 6px; font-size: .7rem; color: var(--muted); }
+.cell .val { font-size: 1.2rem; font-weight: 600; margin-top: 8px; }
+.cell.occ { background: var(--occ); }
+.cell.tomb { background: repeating-linear-gradient(135deg, var(--tomb) 0 6px, transparent 6px 12px); color: var(--tombc); }
+.cell.home { border-style: dashed; border-color: var(--home); }
+.cell[data-order]::after { content: attr(data-order); position: absolute; top: -9px; right: -9px; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 10px; background: var(--muted); color: #fff; font-size: .72rem; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.cell.focus-hash { border-style: solid; border-color: var(--home); box-shadow: 0 0 0 4px color-mix(in srgb, var(--home) 30%, transparent); transform: scale(1.06); }
+.cell.focus-collision, .cell.focus-delete { border-color: var(--collision); box-shadow: 0 0 0 4px color-mix(in srgb, var(--collision) 30%, transparent); transform: scale(1.06); }
+.cell.focus-tomb { border-color: var(--tombc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--tombc) 30%, transparent); transform: scale(1.06); }
+.cell.focus-insert, .cell.focus-found { border-color: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 30%, transparent); transform: scale(1.06); }
+.cell.focus-empty, .cell.focus-miss { border-color: var(--miss); box-shadow: 0 0 0 4px color-mix(in srgb, var(--miss) 30%, transparent); transform: scale(1.06); }
+.msg { min-height: 3.2em; font-size: 1.05rem; padding: 10px 12px; margin-top: 10px; border-left: 4px solid var(--home); border-radius: 6px;
+  background: color-mix(in srgb, var(--home) 8%, transparent); }
+.msg.kind-collision, .msg.kind-delete, .msg.kind-error { border-color: var(--collision); background: color-mix(in srgb, var(--collision) 8%, transparent); }
+.msg.kind-insert, .msg.kind-found { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.msg.kind-tomb { border-color: var(--tombc); background: color-mix(in srgb, var(--tombc) 8%, transparent); }
+.msg.kind-empty, .msg.kind-miss { border-color: var(--miss); background: color-mix(in srgb, var(--miss) 8%, transparent); }
+.msg.kind-rehash { border-color: var(--rehash); background: color-mix(in srgb, var(--rehash) 8%, transparent); }
+.muted { color: var(--muted); }
+.stepinfo { font-weight: 600; min-width: 11em; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
+table.stats { border-collapse: collapse; width: 100%; font-size: .95rem; }
+table.stats td { padding: 3px 6px; border-bottom: 1px solid var(--border); }
+table.stats td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: .85rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 2px solid var(--border); vertical-align: -2px; margin-right: 5px; background: var(--empty); }
+.legend .l-occ::before { background: var(--occ); }
+.legend .l-tomb::before { background: repeating-linear-gradient(135deg, var(--tomb) 0 3px, transparent 3px 6px); }
+.legend .l-home::before { border-style: dashed; border-color: var(--home); }
+.legend .l-coll::before { border-color: var(--collision); }
+.legend .l-ok::before { border-color: var(--ok); }
+.legend .l-miss::before { border-color: var(--miss); }
+.legend .l-none::before { display: none; }
+#log { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; font-size: .9rem; }
+#log li { padding: 3px 0; border-bottom: 1px dashed var(--border); }
+#log li:first-child { font-weight: 600; }
+details summary { cursor: pointer; font-weight: 600; }
+details li { margin: 4px 0; }
+kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: .8em; background: var(--empty); }
+.formula { font-family: "Times New Roman", Times, serif; font-style: italic; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Hash-Tabelle mit linearer Sondierung</h1>
+  <p class="sub">Offene Adressierung · Hashfunktion <span class="formula">h(k) = k mod m</span> · Schritt für Schritt: Einfügen, Suchen und Löschen ganzer Zahlen</p>
+
+  <div class="panel">
+    <div class="row">
+      <input id="key" type="number" step="1" placeholder="ganze Zahl" autofocus>
+      <button id="btnInsert" class="primary">Einfügen</button>
+      <button id="btnSearch">Suchen</button>
+      <button id="btnDelete">Löschen</button>
+      <span class="sep">|</span>
+      <label><input id="stepwise" type="checkbox" checked> schrittweise</label>
+      <span class="sep">|</span>
+      <button id="btnExample" title="Beispiel aus dem Foliensatz: m = 11, Schlüssel 1, 16, 8, 4, 25, 94, 46">Vorlesungsbeispiel</button>
+      <button id="btnRandom">+5 Zufallswerte</button>
+      <button id="btnRehash" title="Tabelle gleicher Größe neu aufbauen, Grabsteine entfernen">Rehash</button>
+    </div>
+    <div class="row">
+      <label>Startgröße m₀ <input id="m0" type="number" min="2" max="997" step="1" value="11"></label>
+      <label>max. Füllfaktor λ<sub>max</sub> <input id="maxLoad" type="number" min="0.1" max="1" step="0.05" value="0.75"></label>
+      <button id="btnReset">Neue Tabelle</button>
+      <span class="muted">Wachstum: überschreitet (n + Grabsteine)/m den Wert λ<sub>max</sub>, wird in die nächste Primzahl ≥ 2m rehasht.</span>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <span class="stepinfo" id="stepinfo">Bereit</span>
+      <button id="btnPrev" disabled>◀ Zurück</button>
+      <button id="btnNext" class="primary" disabled>Weiter ▶</button>
+      <button id="btnEnd" disabled>Zum Ende ⏭</button>
+      <button id="btnAuto" disabled>▶ Auto</button>
+      <label>Tempo <input id="speed" type="range" min="150" max="2000" step="50" value="900"></label>
+      <button id="btnAbort" disabled>Abbrechen</button>
+      <span class="muted">Tasten: <kbd>→</kbd> weiter · <kbd>←</kbd> zurück · <kbd>Esc</kbd> abbrechen · <kbd>Enter</kbd> einfügen</span>
+    </div>
+    <div id="grid" class="grid"></div>
+    <div class="legend">
+      <span>leer</span><span class="l-occ">belegt</span><span class="l-tomb">Grabstein †</span>
+      <span class="l-home">Home-Slot h(k)</span><span class="l-coll">Kollision / Löschen</span>
+      <span class="l-ok">eingefügt / gefunden</span><span class="l-miss">leerer Slot erreicht / nicht enthalten</span>
+      <span class="l-none">Ziffer am Slot = Reihenfolge der Sondierung</span>
+    </div>
+    <div id="msg" class="msg"></div>
+  </div>
+
+  <div class="cols">
+    <div class="panel">
+      <h2>Kennzahlen</h2>
+      <table class="stats">
+        <tr><td>Slots m</td><td id="sM">–</td></tr>
+        <tr><td>Schlüssel n</td><td id="sN">–</td></tr>
+        <tr><td>Grabsteine</td><td id="sT">–</td></tr>
+        <tr><td>Füllfaktor λ = n/m</td><td id="sLoad">–</td></tr>
+        <tr><td>effektiv (n + Grabsteine)/m</td><td id="sLoadEff">–</td></tr>
+        <tr><td>Sondierungen der letzten Operation</td><td id="sLast">–</td></tr>
+        <tr><td>Ø Sondierungen über alle Operationen</td><td id="sAvg">–</td></tr>
+        <tr><td title="Knuth: ½(1 + 1/(1−λ)) erfolgreiche Suche, ½(1 + 1/(1−λ)²) erfolglose Suche">Erwartung nach Knuth (Treffer / Fehlschlag)</td><td id="sKnuth">–</td></tr>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>Protokoll</h2>
+      <ul id="log"></ul>
+    </div>
+  </div>
+
+  <div class="panel">
+    <details>
+      <summary>Hintergrund: Was passiert hier genau?</summary>
+      <ul>
+        <li><b>Hashfunktion</b> (Divisionsmethode): <span class="formula">h(k) = k mod m</span>. Negative Zahlen werden mathematisch reduziert, das Ergebnis liegt immer in 0…m−1 (wie Python <code>%</code>). Primzahlen als m verhindern, dass Schlüssel mit gemeinsamen Teilern von m auf wenige Slots fallen.</li>
+        <li><b>Lineares Sondieren</b>: Bei einer Kollision werden nacheinander die Slots <span class="formula">(h(k) + i) mod m</span>, i = 1, 2, … geprüft. Benachbarte belegte Slots wachsen zu <b>Clustern</b> zusammen (primäre Häufung) und verlängern alle Sondierungsketten, die sie berühren.</li>
+        <li><b>Suche</b> endet erfolgreich beim Schlüssel oder erfolglos beim ersten <i>leeren</i> Slot. Genau deshalb darf beim Löschen kein Slot einfach geleert werden.</li>
+        <li><b>Löschen</b> setzt einen <b>Grabstein</b> (†): Für die Suche zählt er als belegt (die Kette geht weiter), für das Einfügen als frei. Beim Einfügen wird trotzdem bis zum leeren Slot weitergesucht, um Duplikate auszuschließen. Alternative ohne Grabsteine: Rückwärtsverschieben der Kette (Knuth, Algorithmus R).</li>
+        <li><b>Rehash</b>: Grabsteine zählen zur effektiven Auslastung. Überschreitet (n + Grabsteine)/m den Wert λ<sub>max</sub>, werden alle Schlüssel in eine Tabelle mit der nächsten Primzahl ≥ 2m neu eingefügt, Grabsteine verschwinden dabei. Amortisiert bleibt Einfügen O(1), die einzelne Rehash-Operation kostet O(m).</li>
+        <li><b>Erwartete Sondierungen</b> (Knuth, zufällige Hashwerte, ohne Grabsteine): erfolgreich ≈ ½(1 + 1/(1−λ)), erfolglos ≈ ½(1 + 1/(1−λ)²). Bei λ = 0,9 sind das ≈ 5,5 bzw. ≈ 50,5 Sondierungen, deshalb wird rechtzeitig vergrößert.</li>
+      </ul>
+    </details>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ====================== Modell: Hash-Tabelle mit linearer Sondierung ======================
+const TOMB = Object.freeze({ tomb: true });           // Grabstein-Markierung
+const mod = (k, m) => ((k % m) + m) % m;              // mathematischer Modulo (wie Python %)
+
+function isPrime(x) {
+  if (x < 2) return false;
+  if (x % 2 === 0) return x === 2;
+  for (let d = 3; d * d <= x; d += 2) if (x % d === 0) return false;
+  return true;
+}
+function nextPrime(x) { while (!isPrime(x)) x++; return x; }
+
+class HashTable {
+  constructor(m) { this.m = m; this.slots = new Array(m).fill(null); this.n = 0; this.t = 0; }
+  clone() { const c = new HashTable(this.m); c.slots = this.slots.slice(); c.n = this.n; c.t = this.t; return c; }
+  get load() { return this.n / this.m; }
+}
+
+const pl = (n, s, p) => `${n} ${n === 1 ? s : p}`;
+const probes = (n) => pl(n, 'Sondierung', 'Sondierungen');
+const fmt = (x) => x.toFixed(2);
+
+// Ein Schritt = vollständige Momentaufnahme der Tabelle + Hervorhebungen + Erklärung
+function snap(w, extra) {
+  return Object.assign({ slots: w.slots.slice(), m: w.m, n: w.n, t: w.t, focus: null, home: null, kind: '', path: [], msg: '' }, extra);
+}
+
+function hashMsg(k, m, h) {
+  const kS = k < 0 ? `(${k})` : `${k}`;
+  const note = k < 0 ? ' <span class="muted">(mathematischer Modulo, Ergebnis stets in 0…m−1 wie bei Python <code>%</code>)</span>' : '';
+  return `Hashfunktion: h(${k}) = ${kS} mod ${m} = <b>${h}</b> → Home-Slot ${h}.${note}`;
+}
+
+// Alle Schlüssel in eine Tabelle der Größe newM neu einfügen (Grabsteine entfallen)
+function rehashSteps(w, newM, steps, reason) {
+  const old = w.slots.slice(), oldM = w.m, oldN = w.n;
+  steps.push(snap(w, { kind: 'rehash', msg: `${reason} → <b>Rehash</b> in eine Tabelle mit m′ = ${newM}` +
+    (newM !== oldM ? ` (nächste Primzahl ≥ 2·${oldM})` : '') +
+    `. ${pl(oldN, 'Schlüssel wird', 'Schlüssel werden')} in Slot-Reihenfolge neu eingefügt, Grabsteine entfallen.` }));
+  w.m = newM; w.slots = new Array(newM).fill(null); w.n = 0; w.t = 0;
+  for (let i = 0; i < oldM; i++) {
+    const v = old[i];
+    if (v === null || v === TOMB) continue;
+    const h = mod(v, newM), path = [];
+    let j = 0;
+    for (; j < newM; j++) {
+      const idx = mod(h + j, newM); path.push(idx);
+      if (w.slots[idx] === null) { w.slots[idx] = v; w.n++; break; }
+    }
+    const idx = path[path.length - 1];
+    steps.push(snap(w, { focus: idx, home: h, kind: 'insert', path,
+      msg: `Rehash: ${v} → h(${v}) = ${v} mod ${newM} = ${h}` +
+        (j > 0 ? `, nach ${pl(j, 'Kollision', 'Kollisionen')} in Slot ${idx}.` : `, Slot ${h} ist frei.`) }));
+  }
+  steps.push(snap(w, { kind: 'rehash', msg: `Rehash abgeschlossen: m = ${newM}, n = ${w.n}, λ = ${w.n}/${newM} = ${fmt(w.load)}.` }));
+}
+
+// Nach dem Einfügen: Tabelle vergrößern, wenn die effektive Auslastung λmax überschreitet
+function growIfNeeded(w, steps, maxLoad) {
+  const eff = (w.n + w.t) / w.m;
+  if (eff <= maxLoad) return false;
+  rehashSteps(w, nextPrime(2 * w.m), steps,
+    `Nach dem Einfügen: (n + Grabsteine)/m = (${w.n} + ${w.t})/${w.m} = ${fmt(eff)} &gt; λ<sub>max</sub> = ${maxLoad}`);
+  return true;
+}
+
+function planInsert(ht, k, maxLoad) {
+  const steps = [], w = ht.clone();
+  if (w.n + w.t >= w.m) {   // kein leerer Slot mehr – nur bei λmax = 1 erreichbar
+    rehashSteps(w, nextPrime(2 * w.m), steps, `Kein leerer Slot mehr vorhanden (n + Grabsteine = ${w.n} + ${w.t} = m)`);
+  }
+  const h = mod(k, w.m), path = [];
+  steps.push(snap(w, { focus: h, home: h, kind: 'hash', msg: hashMsg(k, w.m, h) }));
+  let firstTomb = -1;
+  for (let i = 0; i < w.m; i++) {
+    const idx = mod(h + i, w.m), v = w.slots[idx];
+    path.push(idx);
+    if (v === null) {
+      const target = firstTomb >= 0 ? firstTomb : idx;
+      if (firstTomb >= 0) {
+        steps.push(snap(w, { focus: idx, home: h, kind: 'empty', path: path.slice(),
+          msg: `Slot ${idx} ist <b>leer</b> → ${k} ist nicht enthalten. Eingefügt wird in den <b>zuerst gefundenen Grabstein</b>, Slot ${firstTomb}.` }));
+      }
+      w.slots[target] = k; w.n++; if (firstTomb >= 0) w.t--;
+      steps.push(snap(w, { focus: target, home: h, kind: 'insert', path: path.slice(),
+        msg: (firstTomb >= 0 ? `<b>${k} in Slot ${target} eingefügt</b> (Grabstein wiederverwendet, ` : `Slot ${idx} ist <b>leer</b> → <b>${k} eingefügt</b> (`) +
+          `${probes(i + 1)}). Füllfaktor λ = ${w.n}/${w.m} = ${fmt(w.load)}.` }));
+      const grew = growIfNeeded(w, steps, maxLoad);
+      return { steps, table: w, probes: i + 1, ok: true,
+        summary: grew ? `${k} → Slot ${target}, nach Rehash Slot ${w.slots.indexOf(k)}` : `${k} → Slot ${target}` };
+    }
+    if (v === TOMB) {
+      if (firstTomb < 0) firstTomb = idx;
+      steps.push(snap(w, { focus: idx, home: h, kind: 'tomb', path: path.slice(),
+        msg: `Slot ${idx} ist ein <b>Grabstein</b> → Position merken, aber weitersuchen: ${k} könnte weiter hinten in der Kette liegen (Duplikatprüfung).` }));
+      continue;
+    }
+    if (v === k) {
+      steps.push(snap(w, { focus: idx, home: h, kind: 'found', path: path.slice(),
+        msg: `Slot ${idx} enthält bereits <b>${k}</b> → kein Duplikat, nichts eingefügt (${probes(i + 1)}).` }));
+      return { steps, table: w, probes: i + 1, ok: false, summary: `${k} bereits vorhanden (Slot ${idx})` };
+    }
+    steps.push(snap(w, { focus: idx, home: h, kind: 'collision', path: path.slice(),
+      msg: `Slot ${idx} ist mit <b>${v}</b> belegt → <b>Kollision</b>. Lineares Sondieren: nächster Slot (${h} + ${i + 1}) mod ${w.m} = ${mod(h + i + 1, w.m)}.` }));
+  }
+  // Sicherheitsnetz – durch die Prüfung oben nicht erreichbar
+  steps.push(snap(w, { kind: 'miss', home: h, path: path.slice(), msg: `Tabelle voll → ${k} konnte nicht eingefügt werden.` }));
+  return { steps, table: w, probes: w.m, ok: false, summary: `${k} nicht eingefügt (Tabelle voll)` };
+}
+
+function planSearch(ht, k) {
+  const steps = [], w = ht, h = mod(k, w.m), path = [];
+  steps.push(snap(w, { focus: h, home: h, kind: 'hash', msg: hashMsg(k, w.m, h) }));
+  for (let i = 0; i < w.m; i++) {
+    const idx = mod(h + i, w.m), v = w.slots[idx];
+    path.push(idx);
+    if (v === null) {
+      steps.push(snap(w, { focus: idx, home: h, kind: 'miss', path: path.slice(),
+        msg: `Slot ${idx} ist <b>leer</b> → die Sondierungskette endet hier: <b>${k} ist nicht enthalten</b> (${probes(i + 1)}).` }));
+      return { steps, found: false, idx: -1, probes: i + 1, path };
+    }
+    if (v === TOMB) {
+      steps.push(snap(w, { focus: idx, home: h, kind: 'tomb', path: path.slice(),
+        msg: `Slot ${idx} ist ein <b>Grabstein</b> → überspringen, die Kette geht weiter. (Wäre der Slot leer, würde die Suche hier fälschlich abbrechen.)` }));
+      continue;
+    }
+    if (v === k) {
+      steps.push(snap(w, { focus: idx, home: h, kind: 'found', path: path.slice(),
+        msg: `Slot ${idx} enthält <b>${k}</b> → <b>gefunden</b> (${probes(i + 1)}).` }));
+      return { steps, found: true, idx, probes: i + 1, path };
+    }
+    steps.push(snap(w, { focus: idx, home: h, kind: 'collision', path: path.slice(),
+      msg: `Slot ${idx} enthält ${v} ≠ ${k} → weiter zu (${h} + ${i + 1}) mod ${w.m} = ${mod(h + i + 1, w.m)}.` }));
+  }
+  steps.push(snap(w, { kind: 'miss', home: h, path: path.slice(),
+    msg: `Alle ${w.m} Slots sondiert, kein leerer Slot → <b>${k} ist nicht enthalten</b>. Ohne leeren Slot muss die ganze Tabelle durchlaufen werden – deshalb λ<sub>max</sub> &lt; 1 wählen.` }));
+  return { steps, found: false, idx: -1, probes: w.m, path };
+}
+
+function planSearchOp(ht, k) {
+  const s = planSearch(ht, k);
+  return { steps: s.steps, table: ht, probes: s.probes, ok: s.found, summary: s.found ? `${k} in Slot ${s.idx} gefunden` : `${k} nicht enthalten` };
+}
+
+// Schlüssel hinter Slot idx, deren Sondierungskette über idx führt (wären nach echtem Leeren unauffindbar)
+function dependents(w, idx) {
+  const res = [];
+  for (let j = 1; j < w.m; j++) {
+    const p = mod(idx + j, w.m), v = w.slots[p];
+    if (v === null) break;
+    if (v === TOMB) continue;
+    const h = mod(v, w.m);
+    if (mod(idx - h, w.m) < mod(p - h, w.m)) res.push(v);
+  }
+  return res;
+}
+
+function planDelete(ht, k) {
+  const s = planSearch(ht, k);
+  if (!s.found) return { steps: s.steps, table: ht, probes: s.probes, ok: false, summary: `${k} nicht vorhanden` };
+  const w = ht.clone(), dep = dependents(w, s.idx);
+  w.slots[s.idx] = TOMB; w.n--; w.t++;
+  const why = dep.length
+    ? `Slot ${s.idx} darf <b>nicht</b> einfach geleert werden: ${dep.join(', ')} ${dep.length === 1 ? 'liegt' : 'liegen'} weiter hinten in derselben Sondierungskette und ${dep.length === 1 ? 'wäre' : 'wären'} dann nicht mehr auffindbar.`
+    : `Aktuell hängt kein Schlüssel von Slot ${s.idx} ab; die Tabelle setzt dennoch einheitlich einen Grabstein (Alternative: Rückwärtsverschieben der Kette, Knuth Alg. R).`;
+  s.steps.push(snap(w, { focus: s.idx, home: mod(k, w.m), kind: 'delete', path: s.path.slice(),
+    msg: `<b>${k} gelöscht</b>: Slot ${s.idx} wird zum <b>Grabstein</b> (†). ${why}` }));
+  return { steps: s.steps, table: w, probes: s.probes, ok: true, summary: `${k} aus Slot ${s.idx} gelöscht` };
+}
+
+function planRehash(ht, newM) {
+  const steps = [], w = ht.clone();
+  rehashSteps(w, newM, steps, `Manueller Rehash (n = ${w.n}, Grabsteine = ${w.t})`);
+  return { steps, table: w, probes: 0, ok: true, summary: `Rehash auf m = ${newM}` };
+}
+
+// ====================== Anwendung / UI ======================
+const $ = (id) => document.getElementById(id);
+const EXAMPLE = [1, 16, 8, 4, 25, 94, 46];   // Beispiel aus dem Foliensatz, m = 11
+let table = new HashTable(11);
+let op = null;            // laufende Operation: { name, plan, i }
+let timer = null;         // Auto-Play
+let lastProbes = null, sumProbes = 0, numOps = 0, logCount = 0;
+
+function maxLoad() {
+  let v = parseFloat($('maxLoad').value);
+  if (!(v >= 0.1 && v <= 1)) { v = 0.75; $('maxLoad').value = v; }
+  return v;
+}
+function readKey() {
+  const raw = String($('key').value).trim();
+  if (!/^-?\d+$/.test(raw)) { say('Bitte eine <b>ganze Zahl</b> eingeben (z. B. 70 oder −5).', 'error'); $('key').focus(); return null; }
+  const k = Number(raw);
+  if (!Number.isSafeInteger(k)) { say('Zahl zu groß – bitte |k| &lt; 9·10<sup>15</sup>.', 'error'); return null; }
+  return k;
+}
+function say(html, kind) { const el = $('msg'); el.innerHTML = html; el.className = 'msg' + (kind ? ' kind-' + kind : ''); }
+
+function renderTable(st) {
+  const grid = $('grid'); grid.innerHTML = '';
+  const order = new Map(); st.path.forEach((p, i) => { if (!order.has(p)) order.set(p, i + 1); });
+  for (let i = 0; i < st.m; i++) {
+    const v = st.slots[i], cell = document.createElement('div');
+    cell.className = 'cell ' + (v === null ? 'empty' : v === TOMB ? 'tomb' : 'occ');
+    if (st.home === i) cell.classList.add('home');
+    if (st.focus === i && st.kind) cell.classList.add('focus-' + st.kind);
+    if (order.has(i)) cell.dataset.order = order.get(i);
+    cell.innerHTML = `<span class="idx">${i}</span><span class="val">${v === null ? '' : v === TOMB ? '†' : v}</span>`;
+    grid.appendChild(cell);
+  }
+}
+function renderStats(st) {
+  const lam = st.n / st.m, eff = (st.n + st.t) / st.m;
+  $('sM').textContent = st.m; $('sN').textContent = st.n; $('sT').textContent = st.t;
+  $('sLoad').textContent = `${st.n}/${st.m} = ${fmt(lam)}`;
+  $('sLoadEff').textContent = fmt(eff);
+  $('sLast').textContent = lastProbes === null ? '–' : lastProbes;
+  $('sAvg').textContent = numOps ? (sumProbes / numOps).toFixed(2) : '–';
+  $('sKnuth').textContent = lam < 1 ? `${(0.5 * (1 + 1 / (1 - lam))).toFixed(2)} / ${(0.5 * (1 + 1 / ((1 - lam) ** 2))).toFixed(2)}` : '∞';
+}
+function render(st) { renderTable(st); renderStats(st); }
+function renderIdle() { render(snap(table, {})); }
+
+function setRunning(on) {
+  ['btnInsert', 'btnSearch', 'btnDelete', 'btnExample', 'btnRandom', 'btnRehash', 'btnReset', 'key', 'm0', 'maxLoad'].forEach(id => { $(id).disabled = on; });
+  ['btnPrev', 'btnNext', 'btnEnd', 'btnAuto', 'btnAbort'].forEach(id => { $(id).disabled = !on; });
+}
+function countProbes(plan) { if (plan.probes > 0) { lastProbes = plan.probes; sumProbes += plan.probes; numOps++; } }
+
+function startOp(name, plan) {
+  if (!plan.steps.length) return;
+  op = { name, plan, i: $('stepwise').checked ? 0 : plan.steps.length - 1 };
+  if (!$('stepwise').checked) { commit(); return; }
+  setRunning(true);
+  showStep();
+}
+function showStep() {
+  const st = op.plan.steps[op.i], last = op.plan.steps.length - 1;
+  render(st);
+  say(st.msg, st.kind);
+  $('stepinfo').textContent = `${op.name} – Schritt ${op.i + 1}/${last + 1}`;
+  $('btnNext').textContent = op.i === last ? 'Fertig ✓' : 'Weiter ▶';
+  $('btnPrev').disabled = op.i === 0;
+  $('btnEnd').disabled = op.i === last;
+}
+function next() { if (!op) return; if (op.i < op.plan.steps.length - 1) { op.i++; showStep(); } else commit(); }
+function prev() { if (op && op.i > 0) { op.i--; showStep(); } }
+function toEnd() { if (op) { op.i = op.plan.steps.length - 1; showStep(); } }
+function commit() {
+  stopAuto();
+  const { name, plan } = op, oldM = table.m, last = plan.steps[plan.steps.length - 1];
+  table = plan.table;
+  countProbes(plan);
+  addLog(`${name}: ${plan.summary}` + (plan.probes > 0 ? ` – ${probes(plan.probes)}` : '') + (table.m !== oldM ? ` – Rehash auf m = ${table.m}` : ''));
+  op = null; setRunning(false);
+  render(last); say(last.msg, last.kind);
+  $('stepinfo').textContent = 'Bereit'; $('btnNext').textContent = 'Weiter ▶';
+  $('key').focus(); $('key').select();
+}
+function abort() {
+  stopAuto(); op = null; setRunning(false); renderIdle();
+  say('Abgebrochen – die Tabelle ist unverändert.'); $('stepinfo').textContent = 'Bereit'; $('btnNext').textContent = 'Weiter ▶';
+}
+function toggleAuto() {
+  if (timer) { stopAuto(); return; }
+  $('btnAuto').textContent = '⏸ Pause';
+  timer = setInterval(() => { if (!op || op.i >= op.plan.steps.length - 1) stopAuto(); else next(); }, Number($('speed').value));
+}
+function stopAuto() { if (timer) { clearInterval(timer); timer = null; } $('btnAuto').textContent = '▶ Auto'; }
+
+function addLog(text) {
+  const ul = $('log'), li = document.createElement('li');
+  li.textContent = `#${++logCount} ${text}`;
+  ul.prepend(li);
+  while (ul.children.length > 60) ul.removeChild(ul.lastChild);
+}
+function applyInstant(plan) { table = plan.table; countProbes(plan); }
+
+function doInsert() { const k = readKey(); if (k !== null) startOp(`Einfügen ${k}`, planInsert(table, k, maxLoad())); }
+function doSearch() { const k = readKey(); if (k !== null) startOp(`Suchen ${k}`, planSearchOp(table, k)); }
+function doDelete() { const k = readKey(); if (k !== null) startOp(`Löschen ${k}`, planDelete(table, k)); }
+function doRehash() { startOp('Rehash', planRehash(table, table.m)); }
+function doReset() {
+  let m0 = parseInt($('m0').value, 10);
+  if (!(m0 >= 2 && m0 <= 997)) { m0 = 11; $('m0').value = 11; }
+  table = new HashTable(m0); lastProbes = null; sumProbes = 0; numOps = 0; logCount = 0; $('log').innerHTML = '';
+  renderIdle();
+  say(`Neue leere Tabelle mit m = ${m0}.` + (isPrime(m0) ? '' : ' <span class="muted">Hinweis: m ist keine Primzahl – Schlüssel mit gemeinsamen Teilern von m häufen sich in wenigen Slots.</span>'));
+}
+function doExample() {
+  $('m0').value = 11; $('maxLoad').value = 0.9; doReset();
+  for (const k of EXAMPLE) applyInstant(planInsert(table, k, maxLoad()));
+  addLog(`Vorlesungsbeispiel: ${EXAMPLE.join(', ')} in m = 11 eingefügt`);
+  renderIdle();
+  say(`Vorlesungsbeispiel geladen: ${EXAMPLE.join(', ')} → Slots ${EXAMPLE.map(k => mod(k, 11)).join(', ')} (keine Kollision, λ = 7/11 = 0,64). ` +
+      `Jetzt <b>70</b> einfügen: h(70) = 4 kollidiert mit der 4. Danach z. B. 4 löschen, 70 suchen, 15 einfügen. ` +
+      `<span class="muted">λ<sub>max</sub> wurde auf 0,9 gesetzt, damit die Tabelle bei m = 11 bleibt; der Rehash folgt auf den 10. Schlüssel.</span>`, 'rehash');
+  $('key').value = 70; $('key').focus(); $('key').select();
+}
+function doRandom() {
+  const added = [], range = Math.max(100, table.m * 10), oldM = table.m;
+  for (let tries = 0; added.length < 5 && tries < 60; tries++) {
+    const k = Math.floor(Math.random() * range), plan = planInsert(table, k, maxLoad());
+    if (plan.ok) { applyInstant(plan); added.push(k); }
+  }
+  addLog(`Zufallswerte eingefügt: ${added.join(', ')}` + (table.m !== oldM ? ` – Rehash auf m = ${table.m}` : ''));
+  renderIdle();
+  say(`${added.length} Zufallswerte eingefügt: <b>${added.join(', ')}</b>. λ = ${table.n}/${table.m} = ${fmt(table.load)}` +
+      (table.m !== oldM ? `, dabei Rehash auf m = ${table.m}.` : '.'));
+}
+
+$('btnInsert').onclick = doInsert;   $('btnSearch').onclick = doSearch;   $('btnDelete').onclick = doDelete;
+$('btnExample').onclick = doExample; $('btnRandom').onclick = doRandom;   $('btnRehash').onclick = doRehash;
+$('btnReset').onclick = doReset;     $('btnPrev').onclick = prev;         $('btnNext').onclick = next;
+$('btnEnd').onclick = toEnd;         $('btnAuto').onclick = toggleAuto;   $('btnAbort').onclick = abort;
+$('speed').oninput = () => { if (timer) { stopAuto(); toggleAuto(); } };
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && document.activeElement === $('key') && !op) { e.preventDefault(); doInsert(); return; }
+  if (!op) return;
+  if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); next(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
+  else if (e.key === 'Escape') { e.preventDefault(); abort(); }
+});
+
+doReset();
+say('Zahl eingeben und <b>Einfügen</b> klicken – oder das <b>Vorlesungsbeispiel</b> laden und anschließend 70 einfügen.');
+</script>
+</body>
+</html>
